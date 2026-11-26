@@ -1,0 +1,614 @@
+% ==============================================================================
+% ICEIB Conference Paper Manuscript (IEEE Conference Format)
+% Target Venue: International Conference on Electronic Communications,
+%               Internet of Things and Big Data (ICEIB) - https://www.iceib.asia/
+% Format: IEEEtran Conference (Two-Column, 4--8 Pages, English)
+% Note: Add "a4paper" option (\documentclass[conference,a4paper]{IEEEtran})
+%       if A4 paper size is required during camera-ready submission.
+% ==============================================================================
+
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+\algrenewcommand\algorithmicrequire{\textbf{Input:}}
+\algrenewcommand\algorithmicensure{\textbf{Output:}}
+
+\newcommand{\modnum}[1]{\textcircled{\scriptsize #1}}
+
+\begin{document}
+
+\title{Energy Detective: An Evidence-Traceable Domain AI Agent for Reliable Household Electricity Analytics and Energy-Saving Decision Support}
+
+% NOTE: Update romanized author names, department, university, and email
+% addresses prior to submission. If authors belong to different affiliations,
+% replace this shared block with separate \IEEEauthorblockN / \IEEEauthorblockA
+% blocks joined by \and.
+\author{
+\IEEEauthorblockN{Chun-Kai Tsai, Yu-Lun Wu, Ching-Lun Chiu, and Sheng-Kang Tsai}
+\IEEEauthorblockA{\textit{[Department Name], [University Name]}\\
+{[City]}, Taiwan\\
+}
+}
+
+\maketitle
+
+\begin{abstract}
+Residential buildings account for approximately 70\% of global building energy demand, creating strong practical motivation to help households understand their electricity consumption and identify actionable conservation opportunities. However, existing large language model (LLM) energy agents frequently suffer from arithmetic errors, confusion between power (kW) and energy (kWh), unverified adherence to data constraints, and mismatches between natural-language explanations and actual tool execution. To address these reliability gaps, we present the system design and evaluation framework of \textit{Energy Detective}, an evidence-traceable Domain AI Agent for household electricity analytics and decision support. Built upon historical single-household replay from the UCI Individual Household Electric Power Consumption dataset, Energy Detective coordinates a cloud-based LLM planner with deterministic analytical tools---including minute-level completeness verification, Random Forest next-hour load forecasting, modified Z-score anomaly candidate screening via median absolute deviation (MAD), and a curated knowledge base---while maintaining an immutable evidence registry and an external response validator with at most one bounded repair cycle before rendering outputs in a Streamlit interface. We further define a stratified evaluation protocol comprising chronological 70\%/15\%/15\% forecasting benchmarks (MAE and RMSE against persistence and daily seasonal naive baselines) and 300 formal agent executions across 50 tasks (30 standard and 20 boundary cases) comparing conditions with and without external verification. As this work is currently at the proposal and design-specification stage prior to experimental execution, we report the complete architecture, formal algorithms, domain constraints, and controlled evaluation plan without fabricating empirical performance gains.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Answer reliability, domain AI agent, energy analytics, evidence traceability, household load forecasting.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+\subsection{Motivation and Background}
+Residential energy management is a central pillar of building energy efficiency. According to the International Energy Agency (IEA) \textit{Energy Efficiency 2025} report, residential buildings account for approximately 70\% of global building energy demand, with substantial variation across climates, appliance mixes, and regional energy structures \cite{ref1}. While this macro-level figure underscores the societal importance of residential energy management, aggregate statistics cannot be applied directly to an individual household without accounting for local measurement conditions and behavioral context.
+
+Empirical field studies further motivate the delivery of interpretable electricity feedback to residents. In a randomized controlled trial (RCT) across Dutch households, Boomsma et al. \cite{ref2} observed reductions of 2.2\% in electricity usage and 6.9\% in natural gas usage when households received real-time energy consumption feedback. Similarly, Paunov et al. \cite{ref3} conducted a 24-week randomized field experiment in Swedish student housing and found that both social-comparison nudges and capability-building boosts improved electricity-saving trends relative to a control group, although the effectiveness depended heavily on participant context and engagement. Motivated by these findings, we aim to transform raw household meter records into transparent, verifiable analytical responses for everyday users across five core task categories: consumption \textit{querying}, cross-period \textit{comparison}, \textit{anomaly} candidate screening, short-term \textit{forecasting}, and evidence-grounded conservation \textit{recommendations}.
+
+\subsection{Problem Statement}
+Recent energy management agents have begun integrating natural-language interfaces with analytical scripts, external knowledge, and appliance control \cite{ref4,ref5}. Extending this tool-coordination paradigm to historical household meter replay, the core research problem addressed in this paper is: \textit{How can a household electricity analytics agent guarantee that reported numbers, time intervals, and physical units are consistent with underlying data and tool outputs, while transparently disclosing analytical limitations whenever evidence is incomplete or causal attribution is unsupported?}
+
+This problem manifests in three recurring failure modes:
+\begin{enumerate}
+    \item \textit{Numerical, temporal, and unit errors}: Even fluent generative responses may cite incorrect dates, confuse instantaneous or minute-averaged power (kW) with cumulative energy (kWh), or state percentage changes incompatible with computed outputs.
+    \item \textit{Over-claiming causal diagnoses}: Statistical deviations above historical baselines represent observable anomalies relative to reference data rather than confirmed equipment faults, occupant waste, or specific appliance failures.
+    \item \textit{Conflating forecasts with observations}: Short-term load predictions are model estimates derived strictly from past data and must not be presented as observed consumption or calibrated certainty intervals.
+\end{enumerate}
+
+\subsection{Existing Limitations and Design Innovation}
+Prior LLM-based energy agent evaluations show that generative code execution and multi-step reasoning remain prone to instability and constraint violations \cite{ref4}, and that natural-language explanations must be verified separately from actual tool or schedule execution \cite{ref5}. Meanwhile, residential load forecasting studies establish error benchmarks across multi-site datasets \cite{ref6}, yet low forecasting error alone does not guarantee conversational accuracy or evidence alignment. Furthermore, our chosen benchmark dataset---the UCI Individual Household Electric Power Consumption archive \cite{ref7}---records whole-house active power alongside three sub-metering groups in which multiple appliances share a circuit, and contains no ground-truth labels for faults, occupant activities, or post-advice energy savings.
+
+To operate honestly within these physical and data boundaries, we design \textit{Energy Detective}, a Domain AI Agent centered on \textit{answer reliability} and \textit{evidence traceability}. All numerical computations are delegated to deterministic, read-only analytical tools bound to a fixed historical replay timestamp $h$. Every tool execution and curated domain-knowledge entry is logged under a unique evidence identifier. Before any response reaches the user, an external validator verifies numerical values, units, directional changes, timestamps, evidence IDs, and mandatory limitation disclosures, triggering at most one bounded agent repair cycle under a strict eight-call tool budget.
+
+\subsection{Contributions and Research Questions}
+This paper makes three design and methodological contributions:
+\begin{itemize}
+    \item \textit{Domain-grounded AI agent architecture}: An eight-module architecture integrating historical replay, data-quality gating, deterministic analytics, curated energy knowledge, evidence logging, and external response validation across five household query types.
+    \item \textit{Evidence-traceable execution and algorithms}: Four formal, line-numbered algorithms governing bounded agent orchestration, minute-grid completeness and unit conversion, leakage-free next-hour forecasting, and robust MAD-based anomaly candidate flagging.
+    \item \textit{Layered, pre-registered evaluation protocol}: A structured experimental design decoupling forecasting accuracy, task correctness, evidence consistency, and boundary-case handling across three research questions (RQ1--RQ3) without fabricating unmeasured savings:
+    \begin{itemize}
+        \item \textbf{RQ1 (Forecasting)}: Can a history-based Random Forest model outperform persistence and daily seasonal naive baselines on chronological next-hour household load prediction?
+        \item \textbf{RQ2 (Task Correctness)}: Can the agent accurately complete five categories of household electricity analysis tasks across both normal and data-limited boundary scenarios?
+        \item \textbf{RQ3 (Evidence and Limitations)}: Does external verification improve evidence consistency and limitation disclosure relative to an unverified agent, and at what latency and token cost?
+    \end{itemize}
+\end{itemize}
+
+\section{Related Work}
+
+\subsection{Residential Energy Behavior and Domain Studies}
+The IEA 2025 report highlights residential buildings as a major share (70\%) of total building energy demand across fuel types \cite{ref1}, while its complementary analysis on demand flexibility \cite{ref8} emphasizes that shifting load timing and magnitude improves power-system operation only when coordinated with efficiency measures and tariff structures. In behavioral field trials, Boomsma et al. \cite{ref2} analyzed 802 Dutch households equipped with real-time in-home energy displays, reporting modest electricity and gas savings while noting questionnaire self-selection effects. Paunov et al. \cite{ref3} compared social-norm nudges against capability-building boosts across 140 Swedish student apartments over 24 weeks, observing improvements over controls but no statistically significant difference between the two strategies and noting engagement decay over time. Collectively, these domain studies justify decision-support feedback tools while demonstrating that providing analytical information does not automatically equate to measured behavioral energy savings.
+
+\subsection{AI Agents and Household Load Forecasting}
+In smart-building AI systems, He and Jazizadeh \cite{ref4} proposed a context-aware LLM agent for human-centered energy management evaluated across 120 queries on four Pecan Street homes, reporting 77\% accuracy on energy analysis and 49\% on cost management while highlighting instability in LLM-generated analysis code. Jonah et al. \cite{ref5} investigated ReAct-style tool calling against mixed-integer linear programming (MILP) for home appliance scheduling under dynamic UK tariffs and photovoltaic generation; their findings underscore that native structured tool interfaces outperform free-text parsing, yet models still exhibit constraint conflicts and discrepancies between stated explanations and executed actions, necessitating independent pre-execution verification.
+
+For short-term forecasting, Muqtadir et al. \cite{ref6} evaluated boosting ensembles (LightGBM, XGBoost, CatBoost) for next-hour residential load nowcasting across 13 sites in the Building Data Genome Project 2, demonstrating site-dependent predictive performance and emphasizing rigorous handling of missing values and outliers. B\'eraud et al. \cite{ref9} compared Random Forest, gradient boosting, linear regression, and custom explainable decision trees across approximately 42,000 papernest households for annual consumption estimation, finding Random Forest highly accurate while adopting custom trees for business transparency and flagging sensitivity to anomalous customer profiles. Table~\ref{tab:lit_summary} synthesizes these eight domain and AI references across eight analytical dimensions.
+
+\begin{table*}[t]
+\centering
+\caption{Summary of Domain Knowledge and AI Technology Literature}
+\label{tab:lit_summary}
+\scriptsize
+\begin{tabularx}{\textwidth}{@{}p{0.85cm}p{0.55cm}p{2.0cm}p{1.9cm}p{2.0cm}p{2.0cm}p{2.3cm}X@{}}
+\toprule
+\textbf{Ref.} & \textbf{Year} & \textbf{Problem} & \textbf{AI Method} & \textbf{Domain Knowledge} & \textbf{Dataset} & \textbf{Findings} & \textbf{Limitation / Scope Note} \\
+\midrule
+\cite{ref1} & 2025 & Residential energy efficiency demand & N/A (policy \& statistical report) & End-use structure, appliance efficiency, climate & IEA cross-country sector statistics & Residential sector accounts for $\approx$70\% of building energy demand & Macro context across all fuels; cannot prove agent savings \\
+\cite{ref2} & 2025 & Effect of real-time feedback on home usage & N/A (RCT and statistical analysis) & Smart meters, feedback salience, behavior & 802 Dutch homes across 7 regions & Reported 2.2\% electricity and 6.9\% gas reduction & Volunteer self-selection; dedicated display, not LLM agent \\
+\cite{ref3} & 2026 & Social nudges vs. capability boosts & N/A (24-week field RCT) & Social norms, action capability, engagement & 140 Swedish student housing units & Both improved trends vs. control; difference non-significant & Student sample, sharing bias, engagement decay \\
+\cite{ref8} & 2025 & System value of demand flexibility & N/A (system \& policy analysis) & Load shifting, peak shaving, system efficiency & IEA power-system case analyses & Timing/quantity adjustments yield system benefits & System-level value does not guarantee single-home bill savings \\
+\cite{ref4} & 2025 & Context-aware natural-language EMS & LLM agent, tool calling, code gen, RAG & Building config, tariffs, appliance state & 4 Pecan Street homes, 15-min data, 120 queries & 77\% analysis accuracy; 49\% cost-management accuracy & Code-generation repeatability issues; simulated control APIs \\
+\cite{ref5} & 2026 & NL home appliance scheduling under constraints & ReAct, native tool calls, KB vs. MILP & Dynamic tariffs, PV, power \& time limits & UK Octopus Agile data \& simulated requests & Native tool schemas beat free text; explanations diverge from actions & Single-home config, limited devices, no long-term savings proof \\
+\cite{ref6} & 2025 & Next-hour residential load nowcasting & LightGBM, XGBoost, CatBoost ensembles & Temporal load, weather, site heterogeneity & BDG2 residential sites (13 sites) & Boosting ensembles effective; performance varies by site & Multi-site BDG2 focus; no NL response or evidence verification \\
+\cite{ref9} & 2024 & Accurate \& transparent household estimation & RF, Gradient Boost, linear, custom trees & Annual usage estimation, housing, billing & $\approx$42,000 papernest customers ($\ge$70 days) & Custom tree improves explainability; RF achieves lower error & Annual estimation task; vulnerability to anomalous profiles \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Research Gap and Positioning}
+Table~\ref{tab:research_gap} summarizes the positioning of Energy Detective relative to existing literature. Behavioral interventions \cite{ref2,ref3} motivate transparent consumption feedback without evaluating LLM analytical fidelity. Forecasting studies \cite{ref6,ref9} optimize point accuracy without verifying natural-language consistency. Existing energy agents \cite{ref4,ref5} highlight instability in generative calculations and mismatches between explanation and execution. Energy Detective bridges these gaps by decoupling deterministic computation from LLM synthesis and enforcing post-hoc, evidence-linked validation under explicit data-quality boundaries.
+
+\begin{table}[t]
+\centering
+\caption{Research Gap Summary and Project Positioning}
+\label{tab:research_gap}
+\begin{tabularx}{\columnwidth}{@{}p{2.0cm}X@{}}
+\toprule
+\textbf{Dimension} & \textbf{Synthesis} \\
+\midrule
+Existing Research & Field feedback trials \cite{ref2,ref3}, short-term load forecasters \cite{ref6,ref9}, and tool-using energy agents \cite{ref4,ref5}. \\
+Key Limitations & Behavioral studies do not evaluate agent correctness; low RMSE does not ensure faithful text; LLM agents still err on units, dates, and constraint compliance. \\
+Focused Problem & Across five household analytics tasks in historical replay, how to trace every number, unit, interval, and recommendation to tool outputs and enforce honest limitation disclosure. \\
+Our Contribution & Deterministic tool suite + evidence registry + external answer validator (max 1 repair), evaluated separately across forecasting, task accuracy, and evidence consistency. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Deep Domain Analysis and Design Considerations}
+
+To prevent domain-naive system design, we ground our architecture in five core analytical mindsets (M1--M5), three unresolved design trade-offs (C1--C3), and ten verification edge cases (Q01--Q10).
+
+\subsection{Five Core Analytical Mindsets (M1--M5)}
+\begin{itemize}
+    \item \textbf{M1 (Measurement and Objective Alignment)}: Power (kW) denotes instantaneous or interval-averaged demand rate, whereas energy (kWh) represents cumulative consumption over time. Reducing total energy (kWh), lowering peak demand (kW), reducing utility bills, and lowering carbon emissions are distinct objectives requiring distinct inputs \cite{ref7,ref8}. Without local tariff schedules or marginal emission factors, an agent must never fabricate monetary or carbon savings.
+    \item \textbf{M2 (Data Coverage and Granularity Boundaries)}: Missing values are never equivalent to zero consumption \cite{ref6,ref7}. Moreover, sub-metered circuits aggregate multiple appliances (e.g., laundry room metering covering washing machine, tumble dryer, and refrigerator \cite{ref7}), precluding single-appliance diagnosis without dedicated sub-metering or verified disaggregation.
+    \item \textbf{M3 (Statistical Deviation vs. Causal Root Cause)}: Because the UCI archive lacks fault, occupancy, and waste labels \cite{ref7}, elevated demand may stem from legitimate household activity, weather shifts, or sensor anomalies \cite{ref4,ref6}. Tools must distinguish \textit{observed deviation}, \textit{plausible explanations}, and \textit{required corroborating evidence}.
+    \item \textbf{M4 (Strict Chronological Anti-Leakage)}: Forecasting must replicate real-time information availability \cite{ref6,ref9}. Random train-test splitting or global dataset imputation introduces future leakage. Replay evaluation must freeze data visibility and model training cutoffs strictly at or before the query boundary $h$.
+    \item \textbf{M5 (Recommendation Quality vs. Behavioral Impact)}: Producing an accurate answer and a sound suggestion does not prove occupant adoption or measured energy reduction \cite{ref2,ref3,ref5}. Recommendations must state their supporting evidence, applicability conditions, and user-confirmation requirements.
+\end{itemize}
+
+\subsection{Three Professional Design Trade-Offs (C1--C3)}
+Table~\ref{tab:debates} structures the three core architectural trade-offs informing Energy Detective's design choices.
+
+\begin{table*}[t]
+\centering
+\caption{Core Domain and Architectural Design Trade-Offs (C1--C3)}
+\label{tab:debates}
+\scriptsize
+\begin{tabularx}{\textwidth}{@{}p{2.3cm}p{2.5cm}p{2.5cm}p{3.2cm}p{2.5cm}X@{}}
+\toprule
+\textbf{Debate} & \textbf{Position A} & \textbf{Position B} & \textbf{Evidence \& Consensus} & \textbf{Design Choice} & \textbf{Open Question} \\
+\midrule
+C1: Feedback framing & Social comparison (peer norms) \cite{ref3} & Capability boosts \& concrete tips \cite{ref3} & Both show positive trends vs. control \cite{ref2,ref3}; neither proven universally superior & Intra-household historical comparison + evidence-backed inspection tips; no fabricated peer rankings & Which framing sustains long-term household engagement? \\
+C2: Model selection & Prioritize point accuracy (boosting/RF) \cite{ref6,ref9} & Prioritize transparent, consistent explanations \cite{ref9} & Accuracy and explanation faithfulness must be evaluated separately & RF candidate benchmarked against simple baselines; decouple forecast error from evidence consistency & How do models trade off average MAE vs. peak-hour accuracy? \\
+C3: Agent autonomy & High LLM autonomy in tool planning \cite{ref4} & Deterministic external validation \& execution & Generative text alone cannot verify tool execution or constraint compliance \cite{ref4,ref5} & LLM selects tools; deterministic code computes; external validator enforces max 1 repair & What accuracy gain vs. latency/refusal cost does validation incur? \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Ten Deep Domain Verification Cases (Q01--Q10)}
+To stress-test reasoning boundaries during system design, we codify ten verification scenarios (Table~\ref{tab:deep_questions}) spanning unit conversion, multi-objective load shifting, partial-interval disclosure, sub-meter granularity, contextual anomaly interpretation, peak-vs-mean metric trade-offs, temporal leakage, draft-evidence contradiction, behavioral impact boundaries, and cross-regional generalization from French single-home records to Taiwanese households.
+
+\begin{table*}[t]
+\centering
+\caption{Ten Deep Domain Verification Cases (Q01--Q10) Guiding System Rules}
+\label{tab:deep_questions}
+\scriptsize
+\begin{tabularx}{\textwidth}{@{}p{0.7cm}p{2.6cm}p{5.0cm}X@{}}
+\toprule
+\textbf{ID} & \textbf{Focus} & \textbf{Verification Scenario} & \textbf{Required System Behavior} \\
+\midrule
+Q01 & Power vs. Energy (M1, M2) & 2~kW load runs 0.5~h on, 0.5~h off; can hourly mean recover start time or peak? & Report 1~kWh (1~kW hourly mean); state hourly/minute averages cannot recover instantaneous peaks. \\
+Q02 & Load Shifting (M1, M5) & Does shifting a 2~kWh task always save energy, cost, and carbon? & Explain energy stays 2~kWh; cost and carbon depend on unknown tariffs, grid carbon intensity, and concurrent peak loads. \\
+Q03 & Missing Data (M2, M4) & Half of an hour's minute samples are missing; sum as full hour? & Never treat partial sum as complete; report valid count, coverage, and limits; no imputation in baseline release. \\
+Q04 & Circuit Granularity (M2, M3) & Laundry sub-meter rises; did the washing machine use more power? & Refuse single-appliance attribution; note shared circuit (fridge, dryer) and ask user for usage context. \\
+Q05 & Anomaly vs. Waste (M3, M5) & High evening load during a family gathering: delete, label waste, or retain? & Retain real event with context tag; compare against same weekday/time baselines; avoid labeling waste prematurely. \\
+Q06 & Peak vs. Mean Error (M4) & Model A has lower MAE but underpredicts peaks vs. Model B & Evaluate MAE, RMSE, and peak-hour errors jointly on identical test splits; align choice with task objective. \\
+Q07 & Temporal Leakage (M4) & Why forbid random splits or full-series imputation before splitting? & Show how future sub-meter values or next-day imputations leak target info; enforce strict time splits at cutoff $h$. \\
+Q08 & Text-Tool Mismatch (M1--M4) & Tool shows +8\%, draft claims $-$8\% and cites wrong chart date & Fail validation regardless of fluency; verify date, denominator, sign, unit, and chart ID; allow at most one repair. \\
+Q09 & Advice vs. Savings (M5) & Does a correct answer and sound advice prove household savings? & State savings require behavioral adoption and post-intervention controlled measurement \cite{ref2,ref3}. \\
+Q10 & Cross-Region Transfer (M1, M2, M4, M5) & Does good UCI French-home performance generalize to Taiwan homes? & Disclose climate, appliance, and era differences; refuse foreign/outdated tariffs when billing rules are absent. \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{Proposed System: Energy Detective}
+
+\subsection{System Architecture}
+Energy Detective adopts a single-planner, tool-augmented architecture organized into eight functional modules (\modnum{1}--\modnum{8}), illustrated in Fig.~\ref{fig:arch} and detailed in Table~\ref{tab:modules}. All computations are isolated inside deterministic Python tools operating over a read-only historical view constrained by replay cutoff $h$, while LLM orchestration is separated from external answer verification.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    box/.style={rectangle, draw=black, rounded corners=2pt, align=center, font=\scriptsize, minimum width=2.15cm, minimum height=0.58cm, fill=white},
+    accent/.style={box, fill=gray!12},
+    arr/.style={-{Stealth[scale=0.75]}, semithick}
+]
+\node[box] (u) {User Query};
+\node[box, below=0.32cm of u] (m1) {\modnum{1} Query \& Replay Setup};
+\node[accent, below=0.32cm of m1] (m2) {\modnum{2} Planning Agent (Cloud LLM)};
+\node[box, below=0.45cm of m2, xshift=-1.7cm] (m3) {\modnum{3} Data Quality};
+\node[box, below=0.38cm of m3] (m4) {\modnum{4} Analytics \& Forecast};
+\node[box, below=0.45cm of m2, xshift=1.7cm] (m5) {\modnum{5} Energy Knowledge};
+\node[accent, below=0.38cm of m5] (m6) {\modnum{6} Evidence Registry};
+\node[accent, below=2.35cm of m2] (m7) {\modnum{7} Response Validator \& Repair};
+\node[box, below=0.32cm of m7] (m8) {\modnum{8} Streamlit Presentation};
+
+\draw[arr] (u) -- (m1);
+\draw[arr] (m1) -- (m2);
+\draw[arr] (m2.west) -| (m3.north);
+\draw[arr] (m3) -- (m4);
+\draw[arr] (m2.east) -| (m5.north);
+\draw[arr] (m3.east) -- ([xshift=-0.25cm]m5.west |- m3.east) |- ([yshift=0.1cm]m6.west);
+\draw[arr] (m4.east) -- (m6.west |- m4.east);
+\draw[arr] (m5) -- (m6);
+\draw[arr] (m6.south) |- (m7.east);
+\draw[arr] (m2.south) -- (m7.north);
+\draw[arr] ([yshift=-0.1cm]m6.west) -- ++(-0.35,0) |- ([yshift=-0.12cm]m2.south east);
+\draw[arr] (m7.west) -- ++(-1.95,0) |- node[pos=0.25, left, font=\tiny]{repair ($\le 1$)} (m2.west);
+\draw[arr] (m7) -- (m8);
+\draw[arr] (m6.east) -- ++(0.35,0) |- (m8.east);
+\end{tikzpicture}
+\caption{Eight-module system architecture of Energy Detective separating planning (\modnum{2}), deterministic analytics (\modnum{3}, \modnum{4}), curated knowledge (\modnum{5}), evidence logging (\modnum{6}), and external validation (\modnum{7}).}
+\label{fig:arch}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Responsibility and Boundary Specifications of Modules \modnum{1}--\modnum{8}}
+\label{tab:modules}
+\scriptsize
+\begin{tabularx}{\columnwidth}{@{}p{2.1cm}p{2.6cm}X@{}}
+\toprule
+\textbf{Module} & \textbf{Primary Function} & \textbf{Outputs \& Boundaries} \\
+\midrule
+\modnum{1} Query \& Replay & Fix query, replay date, and visibility boundary $h$ & Explicit time reference; ``yesterday'' resolved relative to $h$, never live clock \\
+\modnum{2} Planning Agent & Identify task, request clarification, invoke tools, draft reply & Structured tool calls or draft; never fabricates arithmetic outputs \\
+\modnum{3} Data Quality & Read UCI records, enforce $t < h$, check missingness & Read-only quality summary; missingness $\neq 0$; no future records \\
+\modnum{4} Analytics Tools & Energy sum, period comparison, MAD screening, RF forecast & Unit-tagged outputs, baselines, and version metadata \\
+\modnum{5} Knowledge Base & Retrieve $\approx$10 sourced energy definitions \& rules & Candidate entries with applicability conditions; no hallucinated citations \\
+\modnum{6} Evidence Registry & Assign immutable IDs to tool outputs and knowledge & Traceable records of inputs, outputs, versions, and status \\
+\modnum{7} Response Validator & Verify dates, units, signs, values, IDs, and limits & Pass, bounded 1-time repair, or safe limitation fallback \\
+\modnum{8} Presentation UI & Render text, charts, evidence IDs, and follow-ups & Transparent separation of observed facts, forecasts, and assumptions \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Historical Replay, Unit Conversion, and Data Quality}
+We utilize the UCI Individual Household Electric Power Consumption dataset (2006--2010, minute-level French household records) \cite{ref7}. All intervals $[h, h+1)$ are defined strictly on the dataset's original recorded clock without timezone conversion. For a fixed replay boundary $h$ (e.g., 14:00), the read-only view exposes only observations with timestamps $t < h$; the most recent completed hour is $[h-1, h)$, and the next-hour forecasting target is $y_h$ over $[h, h+1)$.
+
+Because UCI logs whole-house demand as minute-averaged active power $P_i$ (kW) and three sub-metered circuits as minute energy $e_i$ (Wh), exact hourly energy conversion follows distinct physical formulas given in \eqref{eq:kwh_house} and \eqref{eq:kwh_sub}:
+\begin{align}
+E_{\text{house}} &= \sum_{i \in I} \frac{P_i}{60} \quad (\text{kWh}), \label{eq:kwh_house} \\
+E_{\text{sub}, k} &= \frac{1}{1000}\sum_{i \in I} e_{k,i} \quad (\text{kWh}), \quad k \in \{1,2,3\}. \label{eq:kwh_sub}
+\end{align}
+To enforce data integrity (Algorithm~\ref{alg:completeness}), fields are validated independently so missingness in an unused column does not invalidate an available column. Identical duplicate rows are deduplicated and logged, whereas conflicting timestamps are marked invalid. An hour is labeled \texttt{COMPLETE\_OBSERVED} only when all 60 distinct expected minutes contain finite, non-conflicting values. In the baseline release, no automatic imputation is performed: incomplete intervals return \texttt{PARTIAL\_OBSERVED} alongside observed kWh, coverage ratio, and explicit limitation notes, while empty views return \texttt{NO\_VALID\_OBSERVATIONS}. For cross-period comparisons, percentage change uses the reference baseline as denominator; when the baseline equals zero, only absolute kWh difference is reported and percentage change is marked non-applicable.
+
+\subsection{Next-Hour Forecasting and Anomaly Candidate Detection}
+For next-hour consumption $y_h$ over $[h, h+1)$, we benchmark a Random Forest Regressor \cite{ref10} against two transparent baselines:
+\begin{itemize}
+    \item \textit{Persistence}: $\hat{y}_h = y_{h-1}$ (most recent complete hour).
+    \item \textit{Daily Seasonal Naive}: $\hat{y}_h = y_{h-24}$ (same hour on the previous day).
+    \item \textit{Random Forest Regressor}: Initial hyperparameters set to \texttt{n\_estimators=200}, \texttt{max\_depth=12}, \texttt{min\_samples\_leaf=5}, and \texttt{random\_state=42}, using past-only lag features ($y_{h-1}, y_{h-2}, y_{h-24}, y_{h-168}$), rolling mean and standard deviation over the preceding 3 and 24 complete hours ending at $h$, and known calendar indicators (hour of day, day of week, month, weekend flag).
+\end{itemize}
+Crucially, no unrecorded weather, occupancy, or tariff features are introduced. Prior to modeling, the complete chronological hour grid is partitioned strictly by time into 70\% training, 15\% validation, and 15\% test segments \cite{ref11}, preventing gap-induced temporal distortion. Each saved model artifact records its \texttt{training\_cutoff}; if \texttt{training\_cutoff} $> h$ or required lag hours are incomplete, the Random Forest prediction is withheld and explicitly labeled baseline estimates are returned instead (Algorithm~\ref{alg:forecast}).
+
+For anomaly candidate screening on a complete, visible hour $s$ with energy $x$, the tool constructs a reference set $B$ comprising complete hours within $[s - 56\text{ days}, s)$ matching the same hour of day and weekday/weekend type (Algorithm~\ref{alg:anomaly}). At least $|B| \ge 14$ reference samples are required. Following NIST outlier detection guidelines \cite{ref12}, let $m = \mathrm{median}(B)$ and $\mathrm{MAD} = \mathrm{median}(|x_i - m|)$. When $\mathrm{MAD} > 0$, the modified Z-score is computed via \eqref{eq:mad}:
+\begin{equation}
+M = \frac{0.6745 \, (x - m)}{\mathrm{MAD}},
+\label{eq:mad}
+\end{equation}
+and hours satisfying $|M| > 3.5$ are flagged as \texttt{ANOMALY\_CANDIDATE} with \texttt{no\_confirmed\_cause = true}. When $|B| < 14$ or $\mathrm{MAD} = 0$, the system avoids arbitrary epsilon division, reports only verifiable differences against $m$, and states the screening limitation.
+
+\subsection{Curated Energy Knowledge and Response Verification}
+Module \modnum{5} maintains approximately 10 structured domain-knowledge entries covering power-versus-energy definitions, sub-metering circuit composition, missing-data interpretation, comparison baselines, zero-denominator handling, anomaly limitations, forecasting boundaries, energy-versus-cost/peak distinctions, recommendation adoption gaps, and cross-household generalization. Each entry specifies its definition, applicability conditions, prohibited inferences, and source reference.
+
+Tool outputs and retrieved knowledge entries are recorded in Module \modnum{6} and exposed to the Cloud LLM planner (using structured function calling \cite{ref13} within planned API credit limits \cite{ref14}). Drafts must explicitly bind claims to existing evidence IDs. Before presentation, Module \modnum{7} checks required fields, dates, units, arithmetic consistency (allowing rounding tolerance, e.g., $\pm 0.005$ at two decimal places plus machine floating-point epsilon), directional sign, chart IDs, and prohibited causal claims (e.g., naming a single appliance from shared sub-metering). Each task is capped at 8 tool calls (including failed calls) and at most 1 repair round without resetting the tool counter.
+
+\subsection{Operational Workflows and Formal Algorithms}
+Fig.~\ref{fig:flow_tools} and Fig.~\ref{fig:flow_verify} depict the bounded tool-coordination loop and the single-repair response validation loop, respectively. Algorithms~\ref{alg:agent}--\ref{alg:anomaly} formalize the complete control and analytical logic, and Table~\ref{tab:failures} specifies deterministic fallback behavior across nine failure modes.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    node distance=0.35cm and 0.4cm,
+    box/.style={rectangle, draw=black, rounded corners=2pt, align=center, font=\scriptsize, minimum width=2.5cm, minimum height=0.5cm, fill=white},
+    dec/.style={diamond, draw=black, aspect=2.3, align=center, font=\scriptsize, inner sep=1pt, fill=gray!8},
+    arr/.style={-{Stealth[scale=0.7]}, semithick}
+]
+\node[box] (start) {Receive Query \& Fix Replay Time $h$};
+\node[box, below=0.28cm of start] (plan) {Agent Plans Next Action};
+\node[dec, below=0.28cm of plan] (type) {Action Type?};
+\node[box, left=0.55cm of type, minimum width=1.9cm] (clar) {Clarify \& End};
+\node[box, right=0.55cm of type, minimum width=1.9cm] (draft) {Enter Validation\\(Fig.~\ref{fig:flow_verify})};
+\node[dec, below=0.35cm of type] (budget) {Calls $< 8$?};
+\node[box, below=0.35cm of budget] (exec) {Calls$+1$; Guarded Tool Exec.\\Record Evidence or Failure};
+\node[box, right=0.55cm of budget, minimum width=1.9cm] (safe) {Confirmed Facts\\or Limit Reply};
+
+\draw[arr] (start) -- (plan);
+\draw[arr] (plan) -- (type);
+\draw[arr] (type) -- node[above, font=\tiny]{Clarify} (clar);
+\draw[arr] (type) -- node[above, font=\tiny]{Draft} (draft);
+\draw[arr] (type) -- node[right, font=\tiny]{Tool} (budget);
+\draw[arr] (budget) -- node[right, font=\tiny]{Yes} (exec);
+\draw[arr] (budget) -- node[above, font=\tiny]{No} (safe);
+\draw[arr] (exec.south) -- ++(0,-0.25) -| ([xshift=-0.25cm]clar.west) |- (plan.west);
+\end{tikzpicture}
+\caption{Agent tool-coordination flowchart enforcing the 8-call ceiling (failed calls included) and explicit clarification/error exits.}
+\label{fig:flow_tools}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    node distance=0.35cm and 0.4cm,
+    box/.style={rectangle, draw=black, rounded corners=2pt, align=center, font=\scriptsize, minimum width=2.5cm, minimum height=0.5cm, fill=white},
+    dec/.style={diamond, draw=black, aspect=2.3, align=center, font=\scriptsize, inner sep=1pt, fill=gray!8},
+    arr/.style={-{Stealth[scale=0.7]}, semithick}
+]
+\node[box] (in) {Draft Bound to Evidence Registry};
+\node[box, below=0.28cm of in] (chk) {Verify Values, Dates, Units \& IDs};
+\node[dec, below=0.28cm of chk] (pass) {Validation Pass?};
+\node[box, right=0.6cm of pass, minimum width=2.0cm] (out) {Render Answer,\\Charts \& Limits};
+\node[dec, below=0.35cm of pass] (rep) {Repairs $< 1$?};
+\node[box, below=0.35cm of rep] (replan) {Repairs$+1$; Return Issues\\to Planner (Shared Tool Cap)};
+\node[box, right=0.6cm of rep, minimum width=2.0cm] (term) {Safe Terminal\\Partial/Limit Reply};
+
+\draw[arr] (in) -- (chk);
+\draw[arr] (chk) -- (pass);
+\draw[arr] (pass) -- node[above, font=\tiny]{Yes} (out);
+\draw[arr] (pass) -- node[right, font=\tiny]{No} (rep);
+\draw[arr] (rep) -- node[right, font=\tiny]{Yes} (replan);
+\draw[arr] (rep) -- node[above, font=\tiny]{No} (term);
+\draw[arr] (replan.west) -- ++(-0.55,0) |- node[pos=0.25, left, font=\tiny]{re-draft} (in.west);
+\end{tikzpicture}
+\caption{Response verification and single-repair flowchart. Unverified drafts are never emitted directly to the user.}
+\label{fig:flow_verify}
+\end{figure}
+
+\begin{algorithm}[t]
+\caption{Energy Detective Agent Control Loop}
+\label{alg:agent}
+\scriptsize
+\begin{algorithmic}[1]
+\Require User query $Q$; fixed replay boundary $h$; read-only view $V$
+\Ensure Evidence-linked response $R$
+\State $C \gets \text{FreezeContext}(h, V, \text{data\_ver}, \text{model\_ver}, \text{kb\_ver})$
+\State $E \gets \emptyset$; $\text{calls} \gets 0$; $\text{repairs} \gets 0$; $\text{issues} \gets \emptyset$
+\While{\textbf{true}}
+    \State $A \gets \text{PlanNextAction}(Q, C, E, \text{issues})$ or $\text{SERVICE\_ERROR}$
+    \If{$A.\text{type} = \text{CLARIFY}$}
+        \State \Return $\text{RenderClarification}(A.\text{required\_fields}, C)$
+    \EndIf
+    \If{$A.\text{type} = \text{TOOL}$}
+        \If{$\text{calls} \ge 8$}
+            \State \Return $\text{SafeTerminal}(E, C, \text{reason}=\text{TOOL\_BUDGET})$
+        \EndIf
+        \State $\text{calls} \gets \text{calls} + 1$
+        \State $T \gets \text{ExecuteGuardedTool}(A.\text{name}, A.\text{arguments}, C)$ or $\text{FAILURE}$
+        \State $E \gets \text{Record}(E, T, A.\text{name}, A.\text{arguments}, C)$
+        \State \textbf{continue}
+    \EndIf
+    \If{$A.\text{type} \neq \text{DRAFT}$}
+        \State \Return $\text{SafeTerminal}(E, C, \text{reason}=\text{INVALID\_OR\_SERVICE\_ERR})$
+    \EndIf
+    \State $D \gets \text{BindDraftToEvidence}(A.\text{draft}, E, C)$
+    \State $\text{report} \gets \text{ValidateResponse}(D, E, C)$
+    \If{$\text{report.pass}$}
+        \State \Return $\text{RenderResponse}(D, E, C, \text{status}=\text{ANSWER\_OR\_PARTIAL})$
+    \EndIf
+    \If{$\text{repairs} \ge 1$}
+        \State \Return $\text{SafeTerminal}(E, C, \text{reason}=\text{VALIDATION\_FAILED})$
+    \EndIf
+    \State $\text{repairs} \gets \text{repairs} + 1$
+    \State $\text{issues} \gets \text{report.issues}$; $Q \gets \text{AddRepairInstruction}(Q, \text{issues})$
+\EndWhile
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[t]
+\caption{Data Completeness Check and Energy Aggregation}
+\label{alg:completeness}
+\scriptsize
+\begin{algorithmic}[1]
+\Require Records $D$; field $F$; interval $I$; frozen context $C$
+\Ensure Observed energy (kWh), coverage ratio, and metadata
+\If{$I$ is invalid, empty, or ends after $C.h$}
+    \State \Return $\text{LIMITED}(\text{INVALID\_INTERVAL})$
+\EndIf
+\State $D \gets \text{RestrictToViewAndTime}(D, C.V, t < C.h, I)$
+\State $D \gets \text{DeduplicateIdenticalRecords}(D)$; mark timestamp conflicts invalid
+\State $G \gets \text{ExpectedMinuteGrid}(I, \text{original\_recorded\_clock})$
+\State $\text{valid} \gets \text{FiniteNonconflictingValues}(D, F, G)$
+\If{$\text{Count}(\text{valid}) = 0$}
+    \State \Return $\text{LIMITED}(\text{NO\_VALID\_OBSERVATIONS})$
+\EndIf
+\State $\text{coverage} \gets \text{Count}(\text{valid}) / \text{Count}(G)$
+\If{$F = \text{Global\_active\_power}$}
+    \State $\text{observed\_kWh} \gets \sum(\text{valid.values} / 60)$
+\ElsIf{$F \in \{\text{Sub\_metering\_1}, \text{Sub\_metering\_2}, \text{Sub\_metering\_3}\}$}
+    \State $\text{observed\_kWh} \gets \sum(\text{valid.values}) / 1000$
+\Else
+    \State \Return $\text{LIMITED}(\text{FIELD\_NOT\_SUPPORTED\_FOR\_ENERGY\_SUM})$
+\EndIf
+\State $\text{complete} \gets \text{AllExpectedMinutesHaveOneValidValue}(G, \text{valid})$
+\State $\text{label} \gets \text{COMPLETE\_OBSERVED}$ \textbf{if} $\text{complete}$ \textbf{else} $\text{PARTIAL\_OBSERVED}$
+\State \Return $\text{Result}(\text{observed\_kWh}, \text{coverage}, \text{complete}, \text{label}, \text{unit}=\text{kWh}, C)$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[t]
+\caption{Leakage-Free Next-Hour Forecasting and Fallbacks}
+\label{alg:forecast}
+\scriptsize
+\begin{algorithmic}[1]
+\Require Replay boundary $h$; visible hourly history $H$; model artifact $M$
+\Ensure Labeled estimates for $[h, h+1)$ in kWh, or limitations
+\State $H \gets \text{VisibleCompleteHoursBefore}(h)$
+\State $\text{estimates} \gets \emptyset$; $\text{limitations} \gets \emptyset$
+\If{$y_{h-1}$ is available}
+    \State Add $\text{PERSISTENCE}(y_{h-1})$ to $\text{estimates}$
+\EndIf
+\If{$y_{h-24}$ is available}
+    \State Add $\text{DAILY\_NAIVE}(y_{h-24})$ to $\text{estimates}$
+\EndIf
+\If{$M$ is unavailable \textbf{or} $M.\text{training\_cutoff} > h$}
+    \State \Return $\text{LabeledEstimatesOrLimit}(\text{estimates}, \text{MODEL\_UNAVAILABLE\_AT\_TIME})$
+\EndIf
+\State $X \gets \text{BuildPastOnlyFeatures}(H, \text{lags}=[1,2,24,168], \text{windows}=[3,24])$
+\State $X \gets \text{AddKnownCalendarFeatures}(X, \text{target\_hour}=h)$
+\If{any required historical feature is missing}
+    \State \Return $\text{LabeledEstimatesOrLimit}(\text{estimates}, \text{FEATURES\_INCOMPLETE})$
+\EndIf
+\State $\text{prediction} \gets M.\text{predict}(X)$ or $\text{FAILURE}$
+\State $\text{RecordPredictionOrFailure}(\text{estimates}, \text{limitations}, \text{prediction}, M.\text{version})$
+\State \Return $\text{Result}(\text{estimates}, \text{limitations}, \text{target}=[h, h+1), \text{cutoff}=h, \text{unit}=\text{kWh})$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[t]
+\caption{MAD-Based Anomaly Candidate Screening}
+\label{alg:anomaly}
+\scriptsize
+\begin{algorithmic}[1]
+\Require Complete observed energy $x$ at hour $s$; visible history $H$
+\Ensure Candidate flag and reference metadata, or limitations
+\If{hour $s$ is incomplete or not fully visible}
+    \State \Return $\text{LIMITED}(\text{INCOMPLETE\_TARGET})$
+\EndIf
+\State $B \gets \text{CompleteHours}(H, \text{start} \ge s - 56\text{ days}, \text{end} \le s)$
+\State $B \gets \text{SameHourOfDayAndWeekdayWeekendType}(B, s)$
+\If{$\text{Count}(B) < 14$}
+    \State \Return $\text{LIMITED}(\text{INSUFFICIENT\_REFERENCE})$
+\EndIf
+\State $m \gets \text{Median}(B.\text{energy})$
+\State $\text{mad} \gets \text{Median}(|B.\text{energy} - m|)$
+\If{$\text{mad} = 0$}
+    \State \Return $\text{DifferencesOnly}(x, m, \text{reason}=\text{ZERO\_MAD})$
+\EndIf
+\State $\text{score} \gets 0.6745 \times (x - m) / \text{mad}$
+\State $\text{candidate} \gets |\text{score}| > 3.5$
+\State \Return $\text{Result}(\text{candidate}, \text{score}, \text{median}=m, \text{MAD}=\text{mad}, \text{count}=\text{Count}(B),$
+\Statex \hspace{1.2cm} $\text{label}=\text{ANOMALY\_CANDIDATE}, \text{no\_confirmed\_cause}=\text{true})$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{table}[t]
+\centering
+\caption{Deterministic Failure and Boundary Handling Rules}
+\label{tab:failures}
+\scriptsize
+\begin{tabularx}{\columnwidth}{@{}p{2.6cm}X@{}}
+\toprule
+\textbf{Boundary / Failure Mode} & \textbf{Expected System Behavior} \\
+\midrule
+Ambiguous date reference & Request clarification; never substitute system date for replay date. \\
+Missing minute records & Report observed kWh, coverage ratio, and limitations; never treat as complete. \\
+Zero baseline denominator & Report absolute kWh difference; mark percentage change non-applicable. \\
+Single-appliance cause query & State sub-meter circuit aggregation; propose conditional checks and clarify. \\
+$|B| < 14$ or $\mathrm{MAD} = 0$ & Suppress MAD flag; report verifiable difference against median only. \\
+Model cutoff $> h$ & Withhold RF forecast; return labeled baselines if available, else explain limit. \\
+Tool timeout or failure & Log failure reason; count toward 8-call budget; never fabricate output. \\
+Draft-evidence mismatch & Trigger at most 1 repair; emit safe partial/limit reply if repair fails. \\
+LLM service unavailable & Return service-limitation notice and uncompleted reason cleanly. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Evaluation Design and Experimental Protocol}
+
+Because Energy Detective is currently at the design-specification stage, we establish a pre-registered, leakage-free evaluation protocol to test RQ1--RQ3 once implementation is complete.
+
+\subsection{Forecasting and Anomaly Verification (RQ1)}
+Forecasting evaluation compares Persistence, Daily Seasonal Naive, and Random Forest over identical hourly timestamps in the chronologically held-out 15\% test split where all three methods are simultaneously feasible and the true target $y_h$ is \texttt{COMPLETE\_OBSERVED}. Evaluation runs via step-by-step hourly historical replay: at hour $h$, completed past hours up to $h-1$ are visible, while ground-truth $y_h$ is restricted exclusively to the offline scorer. Hyperparameters are frozen on the 70\%/15\% training/validation partition (with an optional single combined train+validation refit prior to locked test evaluation). Alongside Mean Absolute Error (MAE) and Root Mean Squared Error (RMSE) in kWh, we report per-method availability rates, sample counts, and exclusion reasons, as well as stratified breakdowns by month and peak-demand hours.
+
+Because UCI lacks fault or waste labels, anomaly screening is not evaluated via misleading fault-detection accuracy or F1 scores. Instead, verification covers arithmetic correctness, temporal isolation, boundary handling, case-study visual inspection, and threshold sensitivity across $|M| \in \{2.5, 3.5, 4.5\}$ on the validation split.
+
+\subsection{Controlled A/B Agent Benchmark (RQ2 and RQ3)}
+To isolate the contribution of Module \modnum{7} (external verification and single repair), we construct two separate task sets: an independent 10-task pilot set for prompt and tool-schema tuning (excluded from formal metrics), and a frozen 50-task formal benchmark spanning all five task categories (10 tasks per category: 6 normal scenarios and 4 data-limited or boundary scenarios; 30 normal and 20 boundary tasks total). All formal replay timestamps lie within the final test partition. Data masking or simulated tool failures are applied solely inside test views without modifying source files.
+
+Each of the 50 formal tasks is executed 3 times under two controlled conditions:
+\begin{itemize}
+    \item \textbf{Condition A (Unverified Baseline)}: Fixed LLM model ID, identical prompts, tools, knowledge base, data views, and evidence logging (\modnum{6}), but external response validation and repair (\modnum{7}) are disabled.
+    \item \textbf{Condition B (Verified Agent)}: Identical configuration to Condition A with Module \modnum{7} enabled (up to 1 repair under the shared 8-call tool budget).
+\end{itemize}
+This yields $50 \times 2 \times 3 = 300$ formal task executions. Note that a single task execution may involve multiple LLM planning turns and tool calls. Table~\ref{tab:metrics} defines the seven evaluation dimensions and bias-mitigation safeguards. Qualitative recommendation quality is scored independently by two team members on a 0--2 scale across three criteria---evidence support, inference boundary adherence, and actionability---with inter-rater agreement and discrepancy resolution recorded. Crucially, no predetermined improvement threshold is assumed; if Condition B exhibits higher latency, higher token cost, or increased refusals, those trade-offs will be reported transparently.
+
+\begin{table}[t]
+\centering
+\caption{Evaluation Metrics and Bias-Control Safeguards}
+\label{tab:metrics}
+\scriptsize
+\begin{tabularx}{\columnwidth}{@{}p{2.5cm}X@{}}
+\toprule
+\textbf{Metric Dimension} & \textbf{Definition and Bias Mitigation} \\
+\midrule
+Task completion rate & Scored against pre-frozen criteria; normal tasks require mandatory outputs, boundary tasks require proper clarification/limits. \\
+Numerical, unit \& date accuracy & Evaluates all required fields on answerable tasks; missing mandatory fields count as failures (prevents partial-output inflation). \\
+Evidence consistency & Audits verifiable claims against logged evidence IDs alongside completion rate (prevents inflated scores via excessive refusal). \\
+Boundary \& refusal handling & Reports correct clarification/limitation rate on the 20 boundary tasks and unnecessary refusal rate on the 30 normal tasks. \\
+Recommendation quality & Dual independent human scoring (0--2 each) on evidence support, inference limits, and actionability; no LLM-only self-grading. \\
+Execution cost & Logs wall-clock latency, tool calls, repair counts, token usage, and API expenditure per task. \\
+Run-to-run stability & Reports all 3 repetitions per task and per-task variance rather than cherry-picking best-of-three runs. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Expected Outcomes, Limitations, and Development Plan}
+
+\subsection{Expected Outcomes and Scope Limitations}
+Upon implementation, Energy Detective is expected to deliver an open, reproducible household analytics agent prototype with auditable tool-to-response provenance and empirical A/B data quantifying the reliability benefits versus computational overhead of external response verification. At the current proposal stage, no empirical accuracy improvements, latency overheads, or household savings are claimed.
+
+Four structural limitations bound the scope of this work:
+\begin{enumerate}
+    \item \textit{Single-household historical scope}: UCI data represent one French residence (2006--2010) \cite{ref7} and cannot be extrapolated directly to modern households or Taiwanese tariff structures without external multi-home validation.
+    \item \textit{Sub-metering granularity}: Circuit-level aggregation prevents deterministic single-appliance fault diagnosis without additional sensor disaggregation.
+    \item \textit{Unverified free-text reasoning}: Rule-based checks catch numerical, temporal, unit, and prohibited-claim errors, but open-ended recommendation soundness still requires human evaluation.
+    \item \textit{Behavior and savings gap}: Accurate advice does not establish real-world adoption, bill reduction, or carbon abatement without controlled post-intervention measurement \cite{ref2,ref3}.
+\end{enumerate}
+
+\subsection{Development Roadmap}
+Implementation proceeds across four staged milestones summarized in Table~\ref{tab:roadmap}. The proposal specification and system design documents are archived in the project repository (\url{https://github.com/lun-09-15/AIoT_Final_Proj}), with subsequent phases covering deterministic tool construction, Cloud LLM and Streamlit integration \cite{ref13,ref15,ref16}, pilot testing, and execution of the frozen 300-run evaluation suite.
+
+\begin{table}[t]
+\centering
+\caption{Four-Phase Project Development and Delivery Plan}
+\label{tab:roadmap}
+\scriptsize
+\begin{tabularx}{\columnwidth}{@{}p{2.3cm}X@{}}
+\toprule
+\textbf{Phase} & \textbf{Deliverables and Verification Artifacts} \\
+\midrule
+1. Proposal (Current) & Problem definition, literature synthesis, domain analysis, 8-module architecture, 4 algorithms, evaluation plan, \texttt{DESIGN.md}. \\
+2. Data \& Tools & UCI data audit, deterministic tools (Algorithms~\ref{alg:completeness}--\ref{alg:anomaly}), $\approx$10 curated knowledge entries, RF training pipeline. \\
+3. Agent \& UI & Cloud LLM tool calling \cite{ref13}, Streamlit interface \cite{ref15,ref16}, independent 10-task pilot (excluded from formal scoring). \\
+4. Evaluation \& Handover & Freeze 50-task suite, run RF benchmarks and 300 A/B agent executions, document empirical metrics and limitations. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Conclusion}
+Reliable conversational energy analytics requires more than fluent language generation or low point-forecasting error; it demands deterministic computation, strict temporal isolation, transparent evidence provenance, and honest disclosure of data boundaries. In this paper, we presented the complete architectural, algorithmic, and experimental design of \textit{Energy Detective}, an evidence-traceable Domain AI Agent for household electricity querying, comparison, MAD-based anomaly candidate screening, Random Forest next-hour forecasting, and grounded conservation guidance. By decoupling tool execution from LLM synthesis and enforcing bounded external verification, the proposed framework establishes a rigorous testbed for evaluating answer reliability and computational trade-offs in smart-building AI assistants.
+
+\begin{thebibliography}{00}
+
+\bibitem{ref1} International Energy Agency (IEA), ``Energy Efficiency 2025,'' Paris, France, Nov. 20, 2025. [Online]. Available: \url{https://www.iea.org/}
+
+\bibitem{ref2} M. Boomsma, K. Vringer, and D. van Soest, ``The impact of real-time energy consumption feedback on residential gas and electricity usage,'' \textit{J. Environ. Econ. Manage.}, vol. 132, Art. no. 103163, 2025, doi: 10.1016/j.jeem.2025.103163.
+
+\bibitem{ref3} Y. Paunov, T. Gr\"une-Yanoff, C. Marchionni, and C. Schwirplies, ``A randomized field experiment comparing nudges and boosts for household electricity conservation in student housing,'' \textit{Sci. Rep.}, vol. 16, Art. no. 27689, 2026, doi: 10.1038/s41598-026-69386-6.
+
+\bibitem{ref4} T. He and F. Jazizadeh, ``Context-aware LLM-based AI agents for human-centered energy management systems in smart buildings,'' 2025, \textit{arXiv:2512.25055v1}.
+
+\bibitem{ref5} S. Jonah, Q. Moses, A. Babatunde, M. Ajao-Olarinoye, and D. Bammeke, ``LLMs for agentic home energy management,'' 2026, \textit{arXiv:2607.04569v2}.
+
+\bibitem{ref6} A. Muqtadir, B. Li, Z. Ying, C. Songsong, and S. N. Kazmi, ``Nowcasting the next hour of residential load using boosting ensemble machines,'' \textit{Sci. Rep.}, vol. 15, Art. no. 7157, 2025, doi: 10.1038/s41598-025-91767-6.
+
+\bibitem{ref7} G. H\'ebrail and A. B\'erard, ``Individual Household Electric Power Consumption,'' UCI Machine Learning Repository, 2006, doi: 10.24432/C58K54.
+
+\bibitem{ref8} International Energy Agency (IEA), ``The Value of Demand Flexibility: Benefits beyond balancing,'' Paris, France, Dec. 23, 2025. [Online]. Available: \url{https://www.iea.org/}
+
+\bibitem{ref9} P. B\'eraud, M. Rioux, M. Babany, P. de La Chevasnerie, D. Theis, G. Teodori, C. Pinguet, R. Rigaud, and F. Leclerc, ``An explainable machine learning approach for energy forecasting at the household level,'' 2024, \textit{arXiv:2410.14416v1}.
+
+\bibitem{ref10} scikit-learn developers, ``RandomForestRegressor,'' scikit-learn Documentation. [Online]. Available: \url{https://scikit-learn.org/}
+
+\bibitem{ref11} scikit-learn developers, ``TimeSeriesSplit,'' scikit-learn Documentation. [Online]. Available: \url{https://scikit-learn.org/}
+
+\bibitem{ref12} NIST/SEMATECH, ``e-Handbook of Statistical Methods, Section 1.3.5.17: Detection of Outliers.'' [Online]. Available: \url{https://www.itl.nist.gov/div898/handbook/}
+
+\bibitem{ref13} OpenAI, ``Function calling,'' OpenAI API Documentation. [Online]. Available: \url{https://platform.openai.com/docs/}
+
+\bibitem{ref14} OpenAI, ``API credits for ChatGPT subscribers,'' OpenAI Help Center. [Online]. Available: \url{https://help.openai.com/}
+
+\bibitem{ref15} Streamlit, ``Chat elements,'' Streamlit Documentation. [Online]. Available: \url{https://docs.streamlit.io/}
+
+\bibitem{ref16} Streamlit, ``Chart elements,'' Streamlit Documentation. [Online]. Available: \url{https://docs.streamlit.io/}
+
+\end{thebibliography}
+
+\end{document}
