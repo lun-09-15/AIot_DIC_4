@@ -1,0 +1,31 @@
+schema: spec-driven
+
+context: |
+  This project uses OpenSpec to plan and track an academic manuscript, not to add software features.
+  Goal: an English Energy Detective paper for ICEIB using IEEE conference style.
+  Required order: Abstract, Introduction, Related Work, Proposed Design, Experiment, Conclusion, References.
+  Abstract and References are unnumbered; the five body sections use IEEE numbering. Include IEEEkeywords after Abstract.
+  Use IEEEtran conference two-column layout. Do not manually imitate typography or shrink margins to fit.
+  ICEIB author instructions at https://www.iceib.asia/ (checked 2026-11-25) state English and 4-8 pages.
+  The site currently describes ICEIB 2027 and multiple publication routes. IEEE style is the user's requested route;
+  recheck the applicable edition, route, template, paper size and final submission rules before submission.
+  Starting source: ICEIB paper/main.txt. Preserve it as an input backup; maintain ICEIB paper/main.tex as the canonical revised manuscript.
+  Subject: evidence-traceable household electricity analytics using the UCI Individual Household Electric Power Consumption dataset.
+  Existing manuscript describes a proposal/design and an evaluation protocol, not completed experiments.
+  Never invent measurements, results, citations, affiliations, or claims of energy savings.
+  Separate planned experiments, measured results, literature-reported results, and interpretation.
+  Author English names need confirmation; department, university and city are unresolved. Omit email for now per user request.
+  Reconcile energy-detective.tex in the Overleaf project with the local source before syncing.
+  Never store authentication cookies, tokens or credentials in manuscript, OpenSpec artifacts, logs, or chat.
+  Explain progress to the user in Traditional Chinese; write manuscript prose in academic English.
+
+rules:
+  proposal:
+    - Scope changes as academic writing, evidence verification and manuscript preparation, not new application features.
+  specs:
+    - Define reviewable manuscript requirements and evidence-based acceptance scenarios.
+  design:
+    - Map existing content to requested sections and state evidence gaps and unresolved author metadata.
+  tasks:
+    - Use actionable checkboxes; separate writing, source verification, experiment evidence, compilation and PDF layout review.
+    - Do not mark experimental execution complete based only on an experimental plan or a successful PDF compile.
